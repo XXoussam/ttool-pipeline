@@ -1,0 +1,5 @@
+TTool/
+TTool_old/
+*.class
+.claude/
+ttool_ai_pipeline/temp/

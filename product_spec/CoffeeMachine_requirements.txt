@@ -1,0 +1,270 @@
+=============================================================
+  REQUIREMENTS SPECIFICATION — Coffee Machine Avatar System
+=============================================================
+Project     : CoffeeMachine_Avatar
+Model File  : TTool/modeling/CoffeeMachine_Avatar.ttool/CoffeeMachine_Avatar.xml
+Date        : 2026-03-24
+Status      : Draft
+=============================================================
+
+
+-----------------------------------------------------------
+1. SYSTEM OVERVIEW
+-----------------------------------------------------------
+The Coffee Machine is a coin-operated beverage vending system
+modeled using AVATAR in TTool. The system interacts with a
+Wallet entity and two physical buttons (CoffeeButton,
+TeaButton) to accept coins and dispense either coffee or tea.
+
+
+-----------------------------------------------------------
+2. SYSTEM COMPONENTS
+-----------------------------------------------------------
+  - Wallet         : Manages user coins; starts with 2 coins.
+  - CoffeeMachine  : Core vending logic; accepts coins and
+                     dispenses beverages.
+  - CoffeeButton   : Physical button that triggers a coffee
+                     selection signal.
+  - TeaButton      : Physical button that triggers a tea
+                     selection signal.
+
+
+-----------------------------------------------------------
+3. FUNCTIONAL REQUIREMENTS
+-----------------------------------------------------------
+
+FR-01  [Coin Acceptance]
+       The coffee machine shall accept exactly 2 coins from
+       the wallet before allowing a beverage selection.
+
+FR-02  [Coin Insertion — First Coin]
+       Upon receiving the first coin via getCoin(x), the
+       machine shall transition to the WaitingForSecondCoin
+       state and increment its internal coin counter by x.
+
+FR-03  [Coin Insertion — Second Coin]
+       Upon receiving the second coin via getCoin(x) while in
+       WaitingForSecondCoin, the machine shall transition to
+       WaitingForSelection and increment its coin counter by x.
+
+FR-04  [Beverage Selection — Coffee]
+       While in WaitingForSelection, if the CoffeeButton is
+       pressed (pushCoffeeButton signal received), the machine
+       shall:
+         a) Prepare coffee with a delay between coffeeMinDelay
+            (5) and coffeeMaxDelay (10) time units.
+         b) Call beverageReady().
+         c) Reset its coin counter to 0.
+         d) Return to WaitingForFirstCoin state.
+
+FR-05  [Beverage Selection — Tea]
+       While in WaitingForSelection, if the TeaButton is
+       pressed (pushTeaButton signal received), the machine
+       shall:
+         a) Prepare tea with a delay between teaMinDelay (3)
+            and teaMaxDelay (8) time units.
+         b) Call beverageReady().
+         c) Reset its coin counter to 0.
+         d) Return to WaitingForFirstCoin state.
+
+FR-06  [Coin Timeout — Ejection]
+       If the machine is in WaitingForSelection and no button
+       is pressed within coinDelay (50) time units, the machine
+       shall:
+         a) Transition to EjectState.
+         b) Send ejectCoin(nbOfCoins) back to the Wallet.
+         c) Reset its coin counter to 0.
+         d) Return to WaitingForFirstCoin state.
+
+FR-07  [Wallet — Coin Sending]
+       The wallet shall only send coins when nbOfCoins > 0.
+       Each putCoin(x) call shall decrement the wallet coin
+       counter by x and invoke contentOfWallet(nbOfCoins).
+
+FR-08  [Wallet — Coin Receiving]
+       Upon receiving ejectCoin(x), the wallet shall increment
+       its coin counter by x and invoke contentOfWallet(nbOfCoins).
+
+FR-09  [Button Mechanics]
+       Each button press (CoffeeButton or TeaButton) shall
+       incur a mechanical delay of exactly mechanicalDelay
+       (10) time units before the signal is transmitted.
+
+FR-10  [System Reset]
+       After every completed cycle (beverage dispensed or
+       coins ejected), the machine shall unconditionally
+       return to the WaitingForFirstCoin state, ready for
+       the next user interaction.
+
+
+-----------------------------------------------------------
+4. NON-FUNCTIONAL REQUIREMENTS
+-----------------------------------------------------------
+
+NFR-01  [Availability]
+        System availability shall be no less than 99.99%.
+
+NFR-02  [User Interaction Delay]
+        The wallet shall simulate realistic user behavior with
+        a coin insertion delay between minUserDelay (50) and
+        maxUserDelay (70) time units. The probability of a
+        successful coin transmission is 0.99 (99%).
+
+NFR-03  [Communication Reliability]
+        All inter-block signals (putCoin, getCoin, ejectCoin,
+        pushCoffeeButton, pushTeaButton) shall use synchronous
+        FIFO channels with a buffer size of 1024. Channels are
+        non-lossy and non-blocking.
+
+
+-----------------------------------------------------------
+5. SAFETY REQUIREMENTS
+-----------------------------------------------------------
+
+SR-01  [No Negative Coins — Wallet]
+       The wallet shall never hold a negative number of coins.
+       (Formally verified: Wallet.nbOfCoins >= 0)
+
+SR-02  [Coin Count Ceiling — Machine]
+       The coffee machine shall never hold more than 2 coins
+       at any point in time.
+       (Formally verified: CoffeeMachine.nbOfCoins <= 2)
+
+SR-03  [Coin Timeout Enforcement]
+       A coin inserted but not used within 50 time units shall
+       always be ejected. The machine shall never retain coins
+       indefinitely.
+
+SR-04  [Minimum Coins for Beverage]
+       A beverage shall only be dispensed after exactly 2 coins
+       have been accepted. If fewer than 2 coins are present at
+       system start, no beverage shall be delivered.
+
+
+-----------------------------------------------------------
+6. TIMING CONSTRAINTS
+-----------------------------------------------------------
+
+  Parameter            | Min | Max | Unit
+  ---------------------|-----|-----|------------
+  coffeeMinDelay       |   5 |  —  | time units
+  coffeeMaxDelay       |  —  |  10 | time units
+  teaMinDelay          |   3 |  —  | time units
+  teaMaxDelay          |  —  |   8 | time units
+  coinDelay (timeout)  |  50 |  50 | time units
+  mechanicalDelay      |  10 |  10 | time units
+  minUserDelay         |  50 |  —  | time units
+  maxUserDelay         |  —  |  70 | time units
+
+
+-----------------------------------------------------------
+7. INITIAL STATE
+-----------------------------------------------------------
+
+  Component       | Attribute    | Initial Value
+  ----------------|--------------|---------------
+  Wallet          | nbOfCoins    | 2
+  Wallet          | x            | 1
+  CoffeeMachine   | nbOfCoins    | 0
+  CoffeeMachine   | x            | 0
+  CoffeeButton    | mechanicalDelay | 10
+  TeaButton       | mechanicalDelay | 10
+
+
+-----------------------------------------------------------
+8. STATE MACHINE SUMMARY
+-----------------------------------------------------------
+
+CoffeeMachine states:
+  WaitingForFirstCoin  -> (getCoin) -> WaitingForSecondCoin
+  WaitingForSecondCoin -> (getCoin) -> WaitingForSelection
+  WaitingForSelection  -> (pushCoffeeButton) -> CoffeeDelivered
+  WaitingForSelection  -> (pushTeaButton)    -> TeaDelivered
+  WaitingForSelection  -> (timeout)          -> EjectState
+  CoffeeDelivered      -> WaitingForFirstCoin
+  TeaDelivered         -> WaitingForFirstCoin
+  EjectState           -> WaitingForFirstCoin
+
+Wallet states:
+  main -> (putCoin [nbOfCoins > 0]) -> main
+  main -> (getCoin received)        -> main
+
+Button states (Coffee & Tea):
+  state0 -> (after mechanicalDelay) -> main -> (push signal sent)
+
+
+-----------------------------------------------------------
+9. INTER-BLOCK SIGNALS
+-----------------------------------------------------------
+
+  Signal              | Direction              | Parameter
+  --------------------|------------------------|----------
+  putCoin(x)          | Wallet -> CoffeeMachine| int x
+  getCoin(x)          | CoffeeMachine -> Wallet| int x
+  ejectCoin(nbOfCoins)| CoffeeMachine -> Wallet| int
+  pushCoffeeButton()  | CoffeeButton -> Machine| none
+  pushTeaButton()     | TeaButton -> Machine   | none
+  push()              | Button (internal)      | none
+
+
+-----------------------------------------------------------
+10. VERIFIED PROPERTIES (Formal Analysis Results)
+-----------------------------------------------------------
+
+  ID     | Description                                  | Status
+  -------|----------------------------------------------|----------
+  Req 0.1| Machine never holds one coin > 50 time units | Verified
+  Req 0.1.1| Coin not used within 50s must be ejected   | Verified
+  Req 0.2| Wallet never contains negative coins         | Verified
+  Req 0.3| Beverage only if wallet >= 2 coins at start  | Verified
+  Req 0.4| System availability >= 99.99%                | Verified
+
+
+-----------------------------------------------------------
+11. INJECTED REQUIREMENTS (NOT implemented in current model)
+-----------------------------------------------------------
+NOTE: The following requirements are intentionally added as
+      desired future behavior. The current TTool model does
+      NOT implement them. Running the AI pipeline against
+      the generated C code is expected to produce FAIL
+      verdicts for these requirements, demonstrating the
+      gap between specification and implementation.
+
+INJ-01  [Coin Display]
+        The coffee machine shall maintain and display a
+        running count of how many coins have been inserted
+        in the current session. A function showCoinCount(n)
+        must be called each time a coin is accepted.
+
+INJ-02  [Three-Coin Capacity]
+        The coffee machine shall support an optional third
+        coin. If 3 coins are inserted, the machine shall
+        store 1 coin as credit for the next session instead
+        of ejecting it, and proceed to beverage selection.
+
+INJ-03  [Audio Confirmation]
+        When a beverage is ready, the system shall call
+        playBeep() to produce an audio confirmation signal
+        in addition to calling beverageReady(). The beep
+        must occur within 1 time unit after beverageReady().
+
+INJ-04  [Wallet Low-Coin Warning]
+        When the wallet's coin count drops to 1, the wallet
+        shall call lowCoinWarning() to alert the user that
+        only one coin remains.
+
+INJ-05  [Beverage Temperature Logging]
+        After dispensing any beverage, the system shall call
+        logTemperature(temp) where temp is a value between
+        60 and 80 (degrees Celsius), confirming the beverage
+        was served at the correct temperature.
+
+INJ-06  [Cancel Button]
+        The system shall support a cancelOrder() signal.
+        If received while in WaitingForSelection, the machine
+        shall immediately eject all coins and return to
+        WaitingForFirstCoin without delivering a beverage.
+
+=============================================================
+END OF REQUIREMENTS SPECIFICATION
+=============================================================

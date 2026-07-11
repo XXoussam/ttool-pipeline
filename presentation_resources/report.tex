@@ -1,0 +1,895 @@
+\documentclass[12pt,a4paper]{article}
+
+% ── Packages ──────────────────────────────────────────────────────────────────
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[english]{babel}
+\usepackage{geometry}
+\geometry{margin=2.5cm, headheight=14pt}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{float}
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric, arrows.meta, positioning, fit, backgrounds}
+
+% ── Colors ────────────────────────────────────────────────────────────────────
+\definecolor{eurecomblue}{RGB}{0,82,155}
+\definecolor{passgreen}{RGB}{34,139,34}
+\definecolor{failred}{RGB}{178,34,34}
+\definecolor{inclorange}{RGB}{204,102,0}
+\definecolor{niblue}{RGB}{70,130,180}
+\definecolor{codegray}{RGB}{245,245,245}
+\definecolor{codegreen}{RGB}{0,128,0}
+\definecolor{codepurple}{RGB}{128,0,128}
+
+% ── Code listing style ────────────────────────────────────────────────────────
+\lstdefinestyle{cstyle}{
+  language=C,
+  backgroundcolor=\color{codegray},
+  basicstyle=\ttfamily\footnotesize,
+  keywordstyle=\color{eurecomblue}\bfseries,
+  commentstyle=\color{codegreen}\itshape,
+  stringstyle=\color{codepurple},
+  numberstyle=\tiny\color{gray},
+  numbers=left,
+  numbersep=6pt,
+  frame=single,
+  framerule=0.4pt,
+  rulecolor=\color{gray!40},
+  breaklines=true,
+  captionpos=b,
+  tabsize=4,
+  showstringspaces=false,
+}
+\lstdefinestyle{bashstyle}{
+  language=bash,
+  backgroundcolor=\color{black!92},
+  basicstyle=\ttfamily\footnotesize\color{white},
+  keywordstyle=\color{cyan},
+  commentstyle=\color{gray},
+  frame=none,
+  breaklines=true,
+  captionpos=b,
+}
+\lstset{style=cstyle}
+
+% ── Headers / Footers ─────────────────────────────────────────────────────────
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\textcolor{eurecomblue}{\textbf{TTool AI Testing Pipeline}}}
+\fancyhead[R]{\small Oussama Saoudi — EURECOM}
+\fancyfoot[C]{\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+% ── Section formatting ────────────────────────────────────────────────────────
+\titleformat{\section}{\large\bfseries\color{eurecomblue}}{}{0em}{\thesection\quad}
+\titleformat{\subsection}{\normalsize\bfseries}{}{0em}{\thesubsection\quad}
+
+% ── Custom commands ───────────────────────────────────────────────────────────
+\newcommand{\pass}[1]{\textcolor{passgreen}{\textbf{PASS}}}
+\newcommand{\fail}[1]{\textcolor{failred}{\textbf{FAIL}}}
+\newcommand{\inconc}{\textcolor{inclorange}{\textbf{INCONCLUSIVE}}}
+\newcommand{\notimpl}{\textcolor{niblue}{\textbf{NOT\_IMPLEMENTED}}}
+\newcommand{\code}[1]{\texttt{\small #1}}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\begin{document}
+
+% ── Title page ────────────────────────────────────────────────────────────────
+\begin{titlepage}
+  \centering
+  \vspace*{1.5cm}
+  {\color{eurecomblue}\rule{\linewidth}{2pt}}\\[0.4cm]
+  {\huge\bfseries\color{eurecomblue} AI-Driven Test Generation\\[0.3cm]
+   for TTool AVATAR Models}\\[0.3cm]
+  {\color{eurecomblue}\rule{\linewidth}{2pt}}\\[1.5cm]
+
+  {\large\bfseries Project Report}\\[0.5cm]
+  {\large Semester 2 — 2025/2026}\\[2cm]
+
+  \begin{tabular}{rl}
+    \textbf{Author}      & Oussama Saoudi \\[4pt]
+    \textbf{Institution} & EURECOM — Telecom Paris \\[4pt]
+    \textbf{Supervisor}  & TTool Team \\[4pt]
+    \textbf{Date}        & June 2026 \\
+  \end{tabular}
+
+  \vfill
+  {\small\color{gray}
+    Source code: \url{https://github.com/XXoussam/S2_PROJECT}
+  }
+\end{titlepage}
+
+% ── Table of contents ─────────────────────────────────────────────────────────
+\tableofcontents
+\newpage
+
+% =============================================================================
+\section{Introduction and Motivation}
+% =============================================================================
+
+TTool is a UML/SysML modelling environment developed at EURECOM that supports
+AVATAR state-machine diagrams, SysML\,V2 exports, and formal verification via
+UPPAAL and ProVerif. Its standard workflow is:
+
+\begin{center}
+\textit{Designer writes model} $\rightarrow$
+\textit{TTool generates C code} $\rightarrow$
+\textit{Engineer writes integration tests} $\rightarrow$
+\textit{Engineer inspects traces manually}
+\end{center}
+
+The last two steps do not scale: hand-written tests drift from the model over
+time, and reading thousands of lines of simulation trace is tedious and
+error-prone. Yet the model already \emph{encodes the intent} --- formally, in
+three complementary languages (AVATAR state machines, SysML\,V2, UPPAAL CTL
+pragmas).
+
+\medskip
+\textbf{Goal of this project:} build an LLM-powered pipeline that replaces the
+manual test-writing and trace-inspection steps. Given a \code{.ttool} project,
+the system should automatically generate a C requirement-checking function,
+inject it into the TTool-generated simulation, run it, and iterate until every
+requirement is verified --- without any human writing a single line of test code.
+
+% =============================================================================
+\section{System Overview}
+% =============================================================================
+
+\subsection{High-Level Architecture}
+
+The pipeline has four major components, shown in Figure~\ref{fig:arch}.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  box/.style={rectangle, rounded corners=4pt, draw=eurecomblue,
+              fill=eurecomblue!8, minimum width=7cm, minimum height=0.9cm,
+              text centered, font=\small},
+  arr/.style={-{Stealth[length=6pt]}, thick, color=eurecomblue},
+  label/.style={font=\scriptsize\itshape, text=gray}
+]
+  \node[box] (ttool) {\textbf{TTool project} (.ttool / .xml / .sysml)};
+  \node[box, below=0.5cm of ttool] (exp)
+    {\textbf{ttool\_exporter.py} \quad 3-source semantic extractor};
+  \node[box, below=0.5cm of exp] (llm1)
+    {\textbf{LLM Generator} \quad synthesises \texttt{check\_requirements()} in C};
+  \node[box, below=0.5cm of llm1] (build)
+    {\textbf{Build \& Run} \quad inject $\rightarrow$ make $\rightarrow$ run.x $\rightarrow$ trace.txt};
+  \node[box, below=0.5cm of build] (llm2)
+    {\textbf{LLM Analyzer / Guardrail} \quad parses TEST\_* markers, derives fixes};
+  \node[box, below=0.5cm of llm2] (out)
+    {\textbf{temp/} \quad artifacts: test main + verdict report};
+
+  \draw[arr] (ttool) -- (exp);
+  \draw[arr] (exp)   -- (llm1);
+  \draw[arr] (llm1)  -- (build);
+  \draw[arr] (build) -- (llm2);
+  \draw[arr] (llm2)  -- (out);
+
+  % feedback arrow
+  \draw[arr, dashed, color=failred]
+    (llm2.east) -- ++(1.2,0) |-
+    node[label, right, xshift=2pt]{feedback loop} (llm1.east);
+\end{tikzpicture}
+\caption{Pipeline architecture. The dashed arrow represents the iterative
+feedback loop: when a requirement fails, the analyzer's diagnosis is fed back
+to the generator for the next iteration.}
+\label{fig:arch}
+\end{figure}
+
+\subsection{File Map}
+
+\begin{center}
+\begin{tabular}{>{\ttfamily\small}lp{9cm}}
+\toprule
+\normalfont\textbf{File} & \textbf{Role} \\
+\midrule
+pipeline.py       & Fixed-loop orchestrator: generate $\to$ compile $\to$ run $\to$ analyze. \\
+agent\_pipeline.py & Agent-based orchestrator using LangGraph ReAct; LLM decides next action. \\
+ttool\_exporter.py & Extracts AVATAR design, SysML\,V2, and UPPAAL pragmas into one LLM context. \\
+config.py          & Paths, model selection (\texttt{--mine} / \texttt{--prof}), API keys. \\
+temp/              & Per-run artifacts (generated test main + verdict reports). \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+% =============================================================================
+\section{Semantic Context Extraction}
+% =============================================================================
+
+\subsection{Motivation}
+
+Early prototypes fed only a stripped-down AVATAR XML summary ($\sim$650 chars)
+to the LLM. The model produced brittle checkers: it confused \code{Wallet}'s
+\code{nbOfCoins} with \code{CoffeeMachine}'s \code{nbOfCoins}, missed timing
+semantics entirely, and invented meaningless IDs like \code{req0}, \code{req1}.
+
+\subsection{Three-Source Merger}
+
+\code{ttool\_exporter.py} merges three authoritative sources:
+
+\begin{enumerate}
+  \item \textbf{SysML\,V2 textual export} (\code{TTool/sysmlv2/*.sysml}) ---
+        the only source containing full transition guards, timing expressions
+        (\code{accept after coinDelay[SI::s]}), and inter-block connections.
+
+  \item \textbf{UPPAAL pragmas} parsed from the \code{.ttool} XML ---
+        the formal CTL/reachability queries attached to the model. These are the
+        \emph{ground truth} for what each textual requirement means:
+        \begin{itemize}
+          \item \code{A[] CoffeeMachine.nbOfCoins <= 2}
+          \item \code{F CoffeeMachine.WaitingForFirstCoin --> CoffeeMachine.EjectState}
+        \end{itemize}
+
+  \item \textbf{AVATAR Requirements section} --- human-readable requirement text
+        typed by the designer in the requirements diagram.
+\end{enumerate}
+
+\medskip
+\noindent\textbf{Impact:} the design context grew from \textbf{651 chars to
+10,864 chars}, and the LLM now explicitly cites UPPAAL pragmas when justifying
+its verdicts. This alone reduced false negatives by roughly half in early
+experiments.
+
+\subsection{XML Parsing Pitfall}
+
+UPPAAL pragmas in the TTool XML are stored as:
+
+\begin{lstlisting}[style=cstyle, caption={Pragma storage in the .ttool XML}]
+<COMPONENT>
+  <infoparam name="uppaal pragma" value="...collapsed newlines..."/>
+  <extraparam>
+    <Line value="A[] CoffeeMachine.nbOfCoins &lt;= 2"/>
+    <Line value="F CoffeeMachine.WaitingForFirstCoin --> CoffeeMachine.EjectState"/>
+  </extraparam>
+</COMPONENT>
+\end{lstlisting}
+
+ElementTree collapses newlines in attribute values, making the
+\code{infoparam value} form unusable. The solution was to iterate
+\code{<Line value="..."/>} children of \code{<extraparam>} instead.
+
+% =============================================================================
+\section{Approach 1 — Fixed Feedback Loop (\texttt{pipeline.py})}
+% =============================================================================
+
+\subsection{Design}
+
+The first approach is a deterministic loop with two LLM roles:
+
+\begin{enumerate}
+  \item \textbf{Generator} --- writes \code{void check\_requirements(const char
+        *trace\_file)} from scratch or by applying feedback.
+  \item \textbf{Analyzer} --- reads the stdout (which contains \code{TEST\_*}
+        markers printed by the C checker) and the trace, then produces an
+        \code{OVERALL: PASS | FAIL} verdict plus a \code{FIXES:} section.
+\end{enumerate}
+
+The loop runs up to \code{MAX\_ITERATIONS = 8} times. At each iteration:
+
+\begin{enumerate}[label=\arabic*.]
+  \item Call generator $\to$ get C function.
+  \item Inject into original \code{main.c} via \code{assemble\_test\_main()}.
+  \item Recompile with MSYS2 \code{make}.
+  \item Run \code{run.x}, capture stdout and \code{trace.txt}.
+  \item Call analyzer $\to$ get verdict + fixes.
+  \item If PASS: stop. Else: pass fixes back to generator.
+\end{enumerate}
+
+\subsection{Injection Mechanism}
+
+TTool's generated \code{main.c} starts the simulation threads and waits for
+them with \code{pthread\_join}. The pipeline replaces each
+\code{pthread\_join} call with:
+
+\begin{lstlisting}[style=cstyle, caption={pthread\_join replacement injected by assemble\_test\_main()}]
+sleep(70);                          // let simulation run
+pthread_cancel(th_CoffeeMachine);   // stop all threads
+pthread_cancel(th_Wallet);
+check_requirements(argv[1]);        // argv[1] = trace file path
+\end{lstlisting}
+
+The \code{check\_requirements} function is prepended before \code{int main(},
+with a \code{\#include <string.h>} guard. A \code{setvbuf(stdout, NULL,
+\_IONBF, 0)} call is injected at the top of the function so every
+\code{printf} is flushed immediately even if the process is killed by a
+timeout.
+
+\subsection{Verdict Guardrail}
+
+The analyzer's free-text verdict is \emph{overridden} by a strict marker
+count:
+
+\begin{itemize}
+  \item If all markers are \code{TEST\_PASS} or
+        \code{TEST\_NOT\_IMPLEMENTED} $\rightarrow$ \textbf{PASS}.
+  \item If any \code{TEST\_FAIL} or \code{TEST\_INCONCLUSIVE} remains
+        $\rightarrow$ \textbf{FAIL}, regardless of what the LLM said.
+\end{itemize}
+
+This prevents the LLM from declaring success when the checker was structurally
+wrong and emitted no markers at all.
+
+\subsection{Limitations Discovered}
+
+The fixed loop exposed several failure modes:
+
+\begin{itemize}
+  \item \textbf{Hallucinated verdict.} The analyzer occasionally declared
+        \code{OVERALL: PASS} when two requirements were still
+        \code{INCONCLUSIVE}. The strict guardrail was added to catch this.
+
+  \item \textbf{No agency between steps.} When a requirement's precondition
+        was never exercised in a 60\,s run, the LLM had no way to request a
+        longer run. It could only keep rewriting the checker, which did not
+        help.
+
+  \item \textbf{Requirement ID drift.} Between iterations the LLM sometimes
+        renamed requirements (e.g.\ \code{req\_eject} $\to$
+        \code{req\_coin\_eject}), making the analyzer's per-ID tracking
+        meaningless. This led to the req-ID locking mechanism.
+\end{itemize}
+
+% =============================================================================
+\section{Approach 2 — Agent Pipeline (\texttt{agent\_pipeline.py})}
+% =============================================================================
+
+\subsection{Motivation}
+
+The fundamental weakness of the fixed loop is that \emph{the LLM cannot act
+between the compile and run steps}. It cannot inspect the trace mid-run, request
+a longer simulation, or verify whether a design element actually exists before
+declaring \code{NOT\_IMPLEMENTED}. These are all things a human engineer would
+do.
+
+The agent pipeline gives the LLM exactly those capabilities.
+
+\subsection{ReAct Agent with Five Tools}
+
+The agent is built with LangGraph's \code{create\_react\_agent}. It has access
+to five tools:
+
+\begin{center}
+\begin{tabular}{>{\ttfamily\small}lp{9.5cm}}
+\toprule
+\normalfont\textbf{Tool} & \textbf{What the agent can do} \\
+\midrule
+install\_check\_function(c\_code) &
+  Inject a new \texttt{check\_requirements()} into \texttt{main.c} and write to disk. \\
+compile\_code() &
+  Run \texttt{make} via MSYS2; returns compiler errors or \texttt{SUCCESS}. \\
+run\_simulation(timeout\_seconds) &
+  Execute \texttt{run.x}; returns stdout (containing \texttt{TEST\_*} markers). \\
+read\_trace(pattern, max\_lines) &
+  Filter \texttt{trace.txt} by a keyword (e.g.\ \texttt{'state=EjectState'}). \\
+search\_design(keyword) &
+  Search the SysML design text for a state/channel/component name. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Supervisor / Guardrail Loop}
+
+After each agent invocation the supervisor:
+
+\begin{enumerate}
+  \item Scans \emph{all} stdout files written during the round (the agent may
+        have called \code{run\_simulation} multiple times).
+  \item Maintains a \textbf{best-seen registry}: a verdict only improves ---
+        a \code{PASS} from any run is never overwritten by a later
+        \code{FAIL}.
+  \item Checks three termination conditions:
+        \begin{itemize}
+          \item All requirements are \code{PASS} or
+                \code{NOT\_IMPLEMENTED} with $\ge 3$ confirmations.
+          \item No coverage gap (every requirement has at least one marker).
+          \item No unresolved \code{FAIL} or \code{INCONCLUSIVE}.
+        \end{itemize}
+  \item If not done: sends a \textbf{correction message} naming the locked
+        (already \code{PASS}) requirements, the unresolved ones, and the
+        stress-test status of any \code{NOT\_IMPLEMENTED} claim.
+\end{enumerate}
+
+The agent runs for up to \code{MAX\_AGENT\_STEPS = 60} tool calls per round,
+and the supervisor re-invokes it up to \code{MAX\_GUARD\_ROUNDS = 5} times.
+
+\subsection{NOT\_IMPLEMENTED Stress Test}
+
+Declaring \code{NOT\_IMPLEMENTED} is a strong claim --- it means the
+\emph{design is broken}, not just that this particular run did not exercise the
+path. The system requires:
+
+\begin{enumerate}
+  \item At least 3 \code{run\_simulation(timeout\_seconds=120)} calls
+        returning no evidence.
+  \item At least one \code{search\_design(keyword)} call per relevant term
+        (state name, channel, component) returning ``not found''.
+\end{enumerate}
+
+Only after both conditions are met does the supervisor accept
+\code{NOT\_IMPLEMENTED} as final.
+
+\subsection{Conversation History Trimming}
+
+Between guardrail rounds the full tool-call history (potentially hundreds of
+messages) is replaced by three messages:
+
+\begin{enumerate}
+  \item The original user message (requirements + design context).
+  \item An assistant summary: current best-seen verdicts + the agent's last
+        paragraph.
+  \item A supervisor correction message listing what remains to be done.
+\end{enumerate}
+
+This keeps token usage under the TPM rate limit of the OpenAI API while
+preserving the information the agent needs to continue.
+
+% =============================================================================
+\section{The Three-Part Verdict Model}
+% =============================================================================
+
+Conditional requirements (\emph{IF X THEN Y}) cannot be falsified by a run
+that never made $X$ true. A probabilistic AVATAR simulation may simply never
+schedule the ``second coin timeout'' branch in a 60\,s window. If the checker
+reports \code{FAIL} in that case, it is wrong.
+
+\medskip
+The prompt forces the LLM to decompose every requirement into three parts:
+
+\begin{center}
+\begin{tabular}{ccc}
+\toprule
+\textbf{Precondition met?} & \textbf{Outcome observed?} & \textbf{Marker} \\
+\midrule
+\checkmark & \checkmark & \textcolor{passgreen}{\texttt{TEST\_PASS:<id>}} \\
+\checkmark & $\times$   & \textcolor{failred}{\texttt{TEST\_FAIL:<id>}} \\
+$\times$   & ---        & \textcolor{inclorange}{\texttt{TEST\_INCONCLUSIVE:<id>}} \\
+design absent & ---     & \textcolor{niblue}{\texttt{TEST\_NOT\_IMPLEMENTED:<id>}} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\medskip
+\noindent
+\code{INCONCLUSIVE} is \emph{never} an acceptable final verdict: the agent
+must either widen the matcher (so the precondition is detected) or run a
+longer simulation. Only if both fail and \code{search\_design} confirms the
+design lacks the feature may it emit \code{NOT\_IMPLEMENTED}.
+
+% =============================================================================
+\section{Engineering Challenges and Solutions}
+% =============================================================================
+
+\begin{center}
+\begin{tabular}{p{5.5cm}p{8.5cm}}
+\toprule
+\textbf{Challenge} & \textbf{Resolution} \\
+\midrule
+TTool compiles only under POSIX \code{make} on Windows &
+  Invoke MSYS2 bash from Python \code{subprocess}; fix backslashes in
+  \code{Makefile.src} before each build. \\[4pt]
+
+Trace truncated at 100 lines hid late-time events (e.g.\ eject at $t=50$\,s) &
+  Raised \code{\_TRACE\_MAX\_LINES} from 100 to 800. \\[4pt]
+
+Simulation threads block \code{pthread\_join} indefinitely &
+  Replace joins with \code{sleep(N) + pthread\_cancel + check\_requirements}. \\[4pt]
+
+\code{setvbuf} not called --- \code{printf} output lost when process is killed &
+  Inject \code{setvbuf(stdout, NULL, \_IONBF, 0)} at the top of
+  every generated function. \\[4pt]
+
+LLM wraps verdict in Markdown (\texttt{**OVERALL:** PASS}) &
+  Regex parser tolerant to \code{*}, \code{\#}, backticks, colons. \\[4pt]
+
+Analyzer output truncated mid-sentence &
+  Raised \code{max\_tokens}: codegen $1500 \to 3000$; analyzer $512 \to 4096$. \\[4pt]
+
+ElementTree collapses UPPAAL pragma newlines &
+  Read \code{<Line value="..."/>} children of \code{<extraparam>}. \\[4pt]
+
+LLM invents generic IDs (\code{req0}, \code{req1}) &
+  Prompt bans numeric IDs; requires semantic snake\_case names.
+  IDs are locked after the first run. \\[4pt]
+
+Cross-block name collision (\code{nbOfCoins} in both Wallet and CoffeeMachine) &
+  Mandatory \code{block=<Component>} qualifier in every \code{strstr} call. \\[4pt]
+
+Timing jitter: event expected at $t=50.0$ appears at $t=50.007$ &
+  All timeout checks use $\mathtt{gap} > 51.0$ (1\,s tolerance). \\[4pt]
+
+Local Qwen model context budget ($\sim$4\,K tokens) &
+  Truncate C code to 1500 chars; cap trace to 150 lines before sending. \\[4pt]
+
+Rate-limit (HTTP 429) from OpenAI between guardrail rounds &
+  Exponential back-off: 20\,s $\to$ 40\,s $\to$ 80\,s $\to$ 120\,s cap. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+% =============================================================================
+\section{Experimental Results}
+% =============================================================================
+
+\subsection{Case Study 1 — CoffeeMachine\_Avatar}
+
+\subsubsection{Model Description}
+
+A two-block AVATAR model: \code{CoffeeMachine} (coin slot, beverage dispenser,
+eject mechanism) and \code{Wallet} (coin counter). Six requirements extracted
+from the AVATAR Requirements diagram.
+
+\subsubsection{Iteration-by-Iteration Results (Agent Pipeline)}
+
+\begin{center}
+\begin{tabular}{c>{\ttfamily\small}l>{\ttfamily\small}l>{\ttfamily\small}l}
+\toprule
+\textbf{Iter} & \textbf{req\_a\_coin\_not\_used} & \textbf{req\_requirements\_of\_the} & \textbf{Other 4 reqs} \\
+\midrule
+1 & \textcolor{inclorange}{INCONCLUSIVE} & \textcolor{failred}{FAIL} & \textcolor{passgreen}{PASS} \\
+2 & \textcolor{passgreen}{PASS} & \textcolor{failred}{FAIL} & \textcolor{passgreen}{PASS} \\
+3--4 & \textcolor{passgreen}{PASS} & \textcolor{passgreen}{PASS} (locked) & \textcolor{passgreen}{PASS} \\
+\textbf{Final} & \multicolumn{3}{c}{\textcolor{passgreen}{\textbf{ALL 6 PASS}} --- 2 guardrail rounds} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\paragraph{Iteration 1} The eject-timeout checker emitted
+\code{INCONCLUSIVE} because the 60\,s run ended before the 50\,s eject
+branch was scheduled. The coffee-machine compound requirement returned
+\code{FAIL} due to a missing block qualifier in the trace matcher.
+
+\paragraph{Iteration 2} The agent called \code{run\_simulation(120)} and
+\code{read\_trace(pattern='EjectState')} to confirm the eject path was
+exercised. The eject requirement became \code{PASS}. The compound
+requirement remained \code{FAIL}: the agent diagnosed a wrong
+\code{strstr} pattern and rewrote it.
+
+\paragraph{Iterations 3--4} Remaining issues resolved. The supervisor
+confirmed all 6 requirements passed after 2 guardrail rounds.
+
+\subsubsection{Final Verdicts}
+
+\begin{center}
+\begin{tabular}{>{\ttfamily\small}lc}
+\toprule
+\normalfont\textbf{Requirement ID} & \textbf{Verdict} \\
+\midrule
+req\_a\_coin\_not\_used\_within\_50             & \textcolor{passgreen}{\textbf{PASS}} \\
+req\_a\_wallet\_must\_never\_contain\_a         & \textcolor{passgreen}{\textbf{PASS}} \\
+req\_requirements\_of\_the\_coffee\_machine     & \textcolor{passgreen}{\textbf{PASS}} \\
+req\_the\_availability\_of\_the\_machine\_shall & \textcolor{passgreen}{\textbf{PASS}} \\
+req\_the\_coffee\_machine\_never\_has\_one      & \textcolor{passgreen}{\textbf{PASS}} \\
+req\_when\_the\_application\_starts\_if\_the   & \textcolor{passgreen}{\textbf{PASS}} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\subsection{Case Study 2 — SmokeDetector}
+
+\subsubsection{Model Description}
+
+A three-block model: \code{SmokeSensor}, \code{Controller}, \code{Alarm}.
+Six requirements. This model introduced a harder challenge: one requirement
+(\emph{``the alarm duration is 300\,ms''}) refers to a timing constraint that
+was never modelled in the AVATAR design.
+
+\subsubsection{Iteration-by-Iteration Results}
+
+\begin{center}
+\begin{tabular}{c>{\ttfamily\small}l>{\ttfamily\small}l>{\ttfamily\small}l}
+\toprule
+\textbf{Iter} & \textbf{req\_alarms\_duration\_300ms} & \textbf{req\_a\_sound\_alarm} & \textbf{Other 4 reqs} \\
+\midrule
+1 & \textcolor{inclorange}{INCONCLUSIVE} & \textcolor{failred}{FAIL}           & \textcolor{inclorange}{INCONCLUSIVE} (3) \\
+2 & \textcolor{inclorange}{INCONCLUSIVE} & \textcolor{passgreen}{PASS}          & \textcolor{inclorange}{INCONCLUSIVE} (3) \\
+3 & (no output)                          & \textcolor{passgreen}{PASS} (locked) & \textcolor{passgreen}{PASS} (3) \\
+4 & \textcolor{failred}{FAIL}            & \textcolor{passgreen}{PASS}          & \textcolor{failred}{FAIL} (1) \\
+5 & \textcolor{niblue}{NOT\_IMPL.} (1/3)& \textcolor{passgreen}{PASS}          & \textcolor{passgreen}{PASS} \\
+6 & \textcolor{niblue}{NOT\_IMPL.} (3/3)& \textcolor{passgreen}{PASS}          & \textcolor{passgreen}{PASS} \\
+\textbf{Final} & \multicolumn{3}{c}{\textcolor{niblue}{\textbf{NOT\_IMPLEMENTED}} (confirmed) + 5 \textcolor{passgreen}{\textbf{PASS}} --- 4 guardrail rounds} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\paragraph{Iteration 1} Three requirements were \code{INCONCLUSIVE}: the
+trace matchers used global \code{strstr} patterns that missed block-qualified
+entries. The alarm requirement failed because the checker looked for an
+\code{``alarm''} signal that was named differently in the trace.
+
+\paragraph{Iterations 2--3} The agent called \code{read\_trace(pattern=
+'Alarm')} and discovered the correct state name (\code{block=Alarm
+state=On}). Four requirements resolved to \code{PASS}. Iteration 3
+produced no stdout --- the check function had a compile error that the agent
+silently swallowed; the supervisor forced a retry.
+
+\paragraph{Iteration 4} The 300\,ms duration requirement returned
+\code{FAIL}: the checker tried to measure alarm duration from the trace but
+the trace contained no timing entries for the Alarm block.
+
+\paragraph{Iterations 5--6} The agent called \code{search\_design} with
+keywords \code{'duration'}, \code{'300'}, \code{'AlarmDuration'},
+\code{'timeout'}, \code{'ms'} --- all absent from the SysML design. It ran
+\code{run\_simulation(120)} three times to confirm. After 3 confirmations the
+supervisor accepted \code{NOT\_IMPLEMENTED}.
+
+\subsubsection{Final Verdicts}
+
+\begin{center}
+\begin{tabular}{>{\ttfamily\small}lc}
+\toprule
+\normalfont\textbf{Requirement ID} & \textbf{Verdict} \\
+\midrule
+req\_a\_sound\_alarm\_will\_inform\_the    & \textcolor{passgreen}{\textbf{PASS}} \\
+req\_the\_alarms\_duration\_is\_300ms      & \textcolor{niblue}{\textbf{NOT\_IMPLEMENTED}} (3/3 confirmed) \\
+req\_the\_controller\_shall\_answer        & \textcolor{passgreen}{\textbf{PASS}} \\
+req\_the\_smoke\_detector\_is\_installed   & \textcolor{passgreen}{\textbf{PASS}} \\
+req\_the\_smoke\_detector\_shall\_detect   & \textcolor{passgreen}{\textbf{PASS}} \\
+req\_the\_smoke\_sensor\_shall\_trigger    & \textcolor{passgreen}{\textbf{PASS}} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent
+The 300\,ms duration requirement is a genuine design gap: the AVATAR model
+specifies that an alarm fires but not for how long. This is a valid finding
+--- the system correctly flagged a missing specification rather than
+silently marking it as passed.
+
+% =============================================================================
+\section{Comparative Analysis: Fixed Loop vs.\ Agent Pipeline}
+% =============================================================================
+
+\begin{center}
+\begin{tabular}{p{4.5cm}p{4.5cm}p{4.5cm}}
+\toprule
+\textbf{Aspect} & \textbf{pipeline.py} & \textbf{agent\_pipeline.py} \\
+\midrule
+LLM role &
+  Two separate LLMs: generator + analyzer &
+  Single agent that calls tools \\[4pt]
+
+Iteration control &
+  Fixed: always generate $\to$ compile $\to$ run $\to$ analyze &
+  Dynamic: agent decides next tool call \\[4pt]
+
+Trace inspection &
+  Analyzer sees trace in prompt only &
+  Agent can filter trace with \code{read\_trace(pattern)} \\[4pt]
+
+Simulation timeout &
+  Fixed at config value &
+  Agent can call \code{run\_simulation(120)} for longer runs \\[4pt]
+
+Design verification &
+  Not available &
+  Agent calls \code{search\_design(keyword)} before NOT\_IMPLEMENTED \\[4pt]
+
+Verdict quality &
+  Sometimes hallucinates PASS; fixed by strict guardrail &
+  Guardrail + best-seen registry prevent regression \\[4pt]
+
+Token cost &
+  Lower (two focused prompts per iteration) &
+  Higher (full tool-call chain in context) \\[4pt]
+
+\code{NOT\_IMPLEMENTED} evidence &
+  LLM assertion only &
+  3 confirmed runs + \code{search\_design} \\[4pt]
+
+Robustness to model drift &
+  Req IDs locked after first run &
+  Same, plus supervisor names locked reqs explicitly \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\medskip
+\noindent
+In practice the agent pipeline consistently outperformed the fixed loop on
+requirements whose preconditions were probabilistic (e.g.\ the eject timeout
+branch). The fixed loop struggled because it could only rewrite the checker ---
+it could not ask for a longer simulation.
+
+% =============================================================================
+\section{LLM Backend Comparison}
+% =============================================================================
+
+Two backends were used throughout the project:
+
+\begin{center}
+\begin{tabular}{lll}
+\toprule
+\textbf{Flag} & \textbf{Model} & \textbf{Notes} \\
+\midrule
+\code{--mine} & OpenAI GPT-4o & 128\,K context; strong at code + reasoning \\
+\code{--prof} & Qwen3-Coder-30B (local) & $\sim$4\,K effective context; SSH-tunneled \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The local Qwen model required two adaptations:
+
+\begin{enumerate}
+  \item C code fed to the generator is truncated to 1500 chars.
+  \item The prompt includes a \code{/no\_think} directive to suppress the
+        model's reasoning preamble (\code{<think>...</think>}), which was
+        consuming most of the token budget. A post-processing regex strips
+        any residual \code{<think>} blocks.
+\end{enumerate}
+
+GPT-4o converged in fewer iterations overall, but the local model was
+sufficient for the CoffeeMachine case, validating the design for
+resource-constrained or private deployments.
+
+% =============================================================================
+\section{Limitations and Open Issues}
+% =============================================================================
+
+\begin{enumerate}
+  \item \textbf{Stochastic simulation.} AVATAR simulations are non-deterministic.
+        A requirement whose precondition is rarely scheduled may need many runs
+        to be exercised. The pipeline currently runs one simulation per
+        iteration (up to three on \code{NOT\_IMPLEMENTED} claims). A
+        multi-seed strategy would improve coverage.
+
+  \item \textbf{Existential requirements.} Some requirements state a
+        \emph{capability} rather than a guarantee (``a beverage \emph{may} be
+        served''). These are handled by \code{search\_design} in the agent
+        pipeline but are silently mis-classified as \code{INCONCLUSIVE} in the
+        fixed loop.
+
+  \item \textbf{Requirement ID quality.} The LLM derives req IDs by truncating
+        the first 6 words of the requirement text. This produces IDs like
+        \code{req\_a\_coin\_not\_used\_within\_50} that are technically unique
+        but not semantically clean.
+
+  \item \textbf{No stimulus injection.} The checker is purely \emph{passive}:
+        it reads the trace after the fact. A more powerful approach would
+        \emph{drive} the simulation (inject coin signals, press buttons at
+        specific times) to force preconditions.
+
+  \item \textbf{Context window on the local model.} Truncating C code and trace
+        to fit a 4\,K budget means the LLM sometimes misses relevant functions.
+        A sliding-window or retrieval-augmented approach would help.
+\end{enumerate}
+
+% =============================================================================
+\section{Conclusion}
+% =============================================================================
+
+This project demonstrates that an LLM, given rich semantic context from a
+TTool AVATAR project, can autonomously author and refine a C
+requirement-checking function, run it against the simulation trace, and
+converge to a correct verdict --- without any manual test writing.
+
+Key contributions:
+
+\begin{itemize}
+  \item A \textbf{three-source extractor} (\code{ttool\_exporter.py}) that
+        merges AVATAR XML, SysML\,V2, and UPPAAL formal pragmas into a single
+        LLM context.
+  \item A \textbf{three-part verdict model} (precondition / outcome / verdict)
+        that eliminates false negatives on conditional requirements.
+  \item A \textbf{strict guardrail} that overrides LLM hallucinations using
+        marker counts.
+  \item An \textbf{agent-based pipeline} where the LLM can inspect traces, run
+        longer simulations, and verify design elements before declaring
+        \code{NOT\_IMPLEMENTED}.
+  \item Validated end-to-end on two models: \textit{CoffeeMachine\_Avatar}
+        (6/6 PASS) and \textit{SmokeDetector} (5/6 PASS + 1 design gap found).
+\end{itemize}
+
+The SmokeDetector result is particularly noteworthy: the system \emph{found
+a genuine gap} in the model specification (missing 300\,ms alarm duration) that
+a human reviewer might have overlooked. This points toward a broader vision ---
+using the pipeline not just to \emph{verify} models but to \emph{audit} them
+for specification completeness.
+
+% =============================================================================
+\appendix
+\section{Running the Pipeline}
+% =============================================================================
+
+\begin{lstlisting}[style=bashstyle, caption={Running the fixed-loop pipeline}]
+# Prerequisites: Python 3.11, MSYS2 (C:\msys64), TTool built with Gradle
+
+cd ttool_ai_pipeline
+
+# With OpenAI GPT-4o
+python pipeline.py --mine --repo_name CoffeeMachine_Avatar.ttool \
+                   --sysml CoffeeMachine.sysml
+
+# With the professor's local model (requires SSH tunnel first)
+ssh -N -L 1234:yvrac:1234 saoudi@ssh.eurecom.fr
+python pipeline.py --prof --repo_name SmokeDetector.ttool
+\end{lstlisting}
+
+\begin{lstlisting}[style=bashstyle, caption={Running the agent pipeline}]
+python agent_pipeline.py --mine --repo_name CoffeeMachine_Avatar.ttool \
+                         --sysml CoffeeMachine.sysml
+\end{lstlisting}
+
+Artifacts are written to \code{temp/<ProjectName>/}:
+
+\begin{itemize}
+  \item \code{agent\_iterNN\_test\_main.c} --- the assembled test \code{main.c}
+        for iteration $N$.
+  \item \code{agent\_iterNN\_stdout\_runM.txt} --- raw stdout (contains
+        \code{TEST\_*} markers).
+  \item \code{agent\_final\_report.txt} --- best-seen verdict summary.
+\end{itemize}
+
+% =============================================================================
+\section{Generated C Checker Example}
+\label{app:checker}
+% =============================================================================
+
+Below is a representative \code{check\_requirements()} function generated by
+the agent for the CoffeeMachine model (iteration 4, final passing version):
+
+\begin{lstlisting}[style=cstyle, caption={Generated check\_requirements() for CoffeeMachine (excerpt)}]
+void check_requirements(const char *trace_file) {
+    setvbuf(stdout, NULL, _IONBF, 0);
+
+    FILE *f = fopen(trace_file, "r");
+    if (!f) { printf("ERROR: cannot open trace\n"); return; }
+
+    char line[1024];
+    int precond_eject = 0, outcome_eject = 0;
+    double t_waiting = -1.0, t_eject = -1.0;
+    int precond_nonneg = 1, outcome_nonneg = 1;
+    int precond_upper = 1, outcome_upper = 1;
+    /* ... other flags ... */
+
+    while (fgets(line, sizeof(line), f)) {
+        /* Eject timeout: precondition = entered WaitingForFirstCoin */
+        if (strstr(line,"block=CoffeeMachine") &&
+            strstr(line,"state=WaitingForFirstCoin")) {
+            double t = strtod(strstr(line,"time=")+5, NULL);
+            if (t_waiting < 0) t_waiting = t;
+        }
+        /* Eject outcome = entered EjectState */
+        if (strstr(line,"block=CoffeeMachine") &&
+            strstr(line,"state=EjectState")) {
+            t_eject = strtod(strstr(line,"time=")+5, NULL);
+        }
+        /* Wallet non-negative invariant */
+        if (strstr(line,"block=Wallet") &&
+            strstr(line,"variable=nbOfCoins")) {
+            char *p = strstr(line,"setTo=");
+            if (p && atoi(p+6) < 0) outcome_nonneg = 0;
+        }
+    }
+    fclose(f);
+
+    /* Eject verdict: precond = waiting started; outcome = gap > 51s */
+    if (t_waiting >= 0) {
+        precond_eject = 1;
+        if (t_eject > 0 && (t_eject - t_waiting) > 51.0)
+            outcome_eject = 1;
+    }
+
+    printf("%s\n", (precond_eject && outcome_eject) ? "TEST_PASS:req_a_coin_not_used_within_50"
+                 : precond_eject                     ? "TEST_FAIL:req_a_coin_not_used_within_50"
+                 :                                     "TEST_INCONCLUSIVE:req_a_coin_not_used_within_50");
+    printf("%s\n", outcome_nonneg ? "TEST_PASS:req_a_wallet_must_never_contain_a"
+                                  : "TEST_FAIL:req_a_wallet_must_never_contain_a");
+    /* ... remaining requirements ... */
+}
+\end{lstlisting}
+
+\end{document}
